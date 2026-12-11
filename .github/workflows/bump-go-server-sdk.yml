@@ -12,15 +12,28 @@ on:
         type: string
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  pull-requests: write # approve the bump PR
 
 jobs:
   bump:
     runs-on: ubuntu-latest
     steps:
+      # Pushing and opening the PR with the App token (not GITHUB_TOKEN) makes
+      # the PR checks run on the bump, and its merge triggers release-please.
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Setup Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -30,27 +43,49 @@ jobs:
 
       - name: Resolve version
         id: ctx
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          VERSION="${{ github.event.inputs.version }}"
-          if [[ -z "$VERSION" ]]; then
-            echo "No version provided." >&2
+          VERSION="${INPUT_VERSION#v}"   # strip leading 'v' if present
+          # Only stable releases are dispatched. Rejecting prereleases also keeps
+          # the `sort -V` comparison below consistent with SemVer.
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version: '${INPUT_VERSION}'." >&2
             exit 1
           fi
-          VERSION="${VERSION#v}"   # strip leading 'v' if present
           BRANCH="deps/bump-go-server-sdk-v${VERSION}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
 
-      - name: Check branch does not already exist
+      # Versions not newer than the current one are skipped so a delayed
+      # dispatch can't downgrade the dependency or reopen a superseded bump.
+      # An existing branch means a previous run already pushed the bump, so
+      # only the PR step runs (to recover from a failed PR creation or
+      # auto-merge).
+      - name: Check current state
         id: check
         env:
+          VERSION: ${{ steps.ctx.outputs.version }}
           BRANCH: ${{ steps.ctx.outputs.branch }}
         run: |
-          if git ls-remote --heads origin "$BRANCH" | grep -q .; then
-            echo "Branch $BRANCH already exists — skipping (already bumped?)."
+          CURRENT="$(go list -m -f '{{.Version}}' github.com/bucketeer-io/go-server-sdk)"
+          CURRENT="${CURRENT#v}"
+          echo "Current go-server-sdk version: ${CURRENT:-none}"
+          if [[ "${VERSION%%.*}" != "${CURRENT%%.*}" ]]; then
+            echo "${VERSION} changes the major version from ${CURRENT}, which needs a manual migration." >&2
+            exit 1
+          fi
+          if [[ "$VERSION" == "$CURRENT" || "$(printf '%s\n' "$CURRENT" "$VERSION" | sort -V | tail -n1)" != "$VERSION" ]]; then
+            echo "${VERSION} is not newer than ${CURRENT}, nothing to do."
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "pr=false" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --heads origin "$BRANCH" | grep -q .; then
+            echo "Branch $BRANCH already exists, only ensuring its PR and auto-merge."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "pr=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "pr=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Bump go.mod and update go.sum
@@ -78,6 +113,7 @@ jobs:
 
       - name: Commit and push
         if: steps.check.outputs.skip != 'true'
+        id: commit
         env:
           VERSION: ${{ steps.ctx.outputs.version }}
           BRANCH: ${{ steps.ctx.outputs.branch }}
@@ -86,26 +122,52 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
           git add go.mod go.sum
-          if git diff --cached --quiet; then
-            echo "No dependency changes — go-server-sdk@v${VERSION} may already be in use."
-            exit 0
-          fi
           git commit -m "build(deps): bump go-server-sdk to v${VERSION}"
           git push origin "$BRANCH"
-          echo "pushed=true" >> "$GITHUB_ENV"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Create PR and enable auto-merge
-        if: steps.check.outputs.skip != 'true' && env.pushed == 'true'
+        if: steps.check.outputs.pr == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APPROVE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSHED_SHA: ${{ steps.commit.outputs.sha }}
           VERSION: ${{ steps.ctx.outputs.version }}
           BRANCH: ${{ steps.ctx.outputs.branch }}
         run: |
-          PR_URL=$(gh pr create \
-            --title "build(deps): bump go-server-sdk to v${VERSION}" \
-            --body "Automated dependency bump triggered by the release of [go-server-sdk v${VERSION}](https://github.com/bucketeer-io/go-server-sdk/releases/tag/v${VERSION}).
+          # Only consider PRs the App opened from this repository, so a fork PR
+          # reusing the branch name is never picked up.
+          read -r PR_URL PR_STATE < <(gh pr list --head "$BRANCH" --base main --state all \
+            --json url,state,author,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not) and .author.login == "app/bucketeer-release-bot")]
+              | .[0] | "\(.url) \(.state)"') || true
+          if [[ "$PR_STATE" == "MERGED" ]]; then
+            echo "$PR_URL is already merged."
+            exit 0
+          fi
+          if [[ "$PR_STATE" != "OPEN" ]]; then
+            PR_URL=$(gh pr create \
+              --title "build(deps): bump go-server-sdk to v${VERSION}" \
+              --body "Automated dependency bump triggered by the release of [go-server-sdk v${VERSION}](https://github.com/bucketeer-io/go-server-sdk/releases/tag/v${VERSION}).
 
           _This PR was created automatically. It will merge once all required checks pass._" \
-            --base main \
-            --head "$BRANCH")
+              --base main \
+              --head "$BRANCH")
+          fi
           gh pr merge "$PR_URL" --auto --squash
+          # The App opened the PR, so github-actions can provide the required
+          # approval, while the merge still runs as the App and triggers
+          # release-please on main. Only the commit this run generated is
+          # approved; a reused branch is left for manual review.
+          if [[ -z "$PUSHED_SHA" ]]; then
+            echo "Reused an existing branch; leaving $PR_URL for manual review."
+            exit 0
+          fi
+          HEAD_SHA=$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid)
+          if [[ "$HEAD_SHA" != "$PUSHED_SHA" ]]; then
+            echo "$PR_URL head ($HEAD_SHA) isn't the generated commit ($PUSHED_SHA); leaving it for manual review."
+            exit 0
+          fi
+          GH_TOKEN="$APPROVE_TOKEN" gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_URL##*/}/reviews" \
+            -f event=APPROVE -f commit_id="$PUSHED_SHA" \
+            -f body="Automated approval of the generated dependency bump." > /dev/null
