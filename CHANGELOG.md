@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.0.5](https://github.com/bucketeer-io/openfeature-go-server-sdk/compare/v0.0.4...v0.0.5) (2026-12-26)
+
+
+### Build System
+
+* bump Go from 1.26.11 to 1.26.12 ([#31](https://github.com/bucketeer-io/openfeature-go-server-sdk/issues/31)) ([c3bf7ca](https://github.com/bucketeer-io/openfeature-go-server-sdk/commit/c3bf7ca4c88c084c3ef3567946a6ca13e735ef26))
+* bump Go to 1.26.11 for the November security release ([#26](https://github.com/bucketeer-io/openfeature-go-server-sdk/issues/26)) ([46308f6](https://github.com/bucketeer-io/openfeature-go-server-sdk/commit/46308f60aca8abba1de91c6560de6f73df36eeae))
+* **deps:** bump github.com/grpc-ecosystem/grpc-gateway/v2 from 2.22.0 to 2.29.0 ([#39](https://github.com/bucketeer-io/openfeature-go-server-sdk/issues/39)) ([1958cfb](https://github.com/bucketeer-io/openfeature-go-server-sdk/commit/1958cfb93475f33425b444f75a23a56b4350beab))
+* **deps:** bump golang.org/x/net from 0.57.0 to 0.64.0 ([#32](https://github.com/bucketeer-io/openfeature-go-server-sdk/issues/32)) ([7d2c123](https://github.com/bucketeer-io/openfeature-go-server-sdk/commit/7d2c123b6d0a585695684f0189ff1c83cec3238e))
+* **deps:** bump golang.org/x/net from 0.58.0 to 0.64.0 ([#36](https://github.com/bucketeer-io/openfeature-go-server-sdk/issues/36)) ([015cfee](https://github.com/bucketeer-io/openfeature-go-server-sdk/commit/015cfee47de766d3e2155b53b75204255d82e424))
+* **deps:** bump golang.org/x/text from 0.40.0 to 0.41.0 ([#33](https://github.com/bucketeer-io/openfeature-go-server-sdk/issues/33)) ([630eb5e](https://github.com/bucketeer-io/openfeature-go-server-sdk/commit/630eb5e27894d91acfbeef1a404a03e7d8a8b5fb))
+* **deps:** bump google.golang.org/grpc from 1.66.0 to 1.83.2 ([#34](https://github.com/bucketeer-io/openfeature-go-server-sdk/issues/34)) ([0ed445d](https://github.com/bucketeer-io/openfeature-go-server-sdk/commit/0ed445d1e1127aa7c11379fbd0613aaeb5099b18))
+
 ## [0.0.4](https://github.com/bucketeer-io/openfeature-go-server-sdk/compare/v0.0.3...v0.0.4) (2026-08-07)
 
 
